@@ -1,4 +1,4 @@
-import { test } from 'node:test'; import assert from 'node:assert/strict'; import { boot } from './helpers.js'; import site from '../server/site.js';
+import { test } from 'node:test'; import assert from 'node:assert/strict'; import { boot, PW } from './helpers.js'; import site from '../server/site.js';
 test('留言先審後上、按喜歡、訂閱與權限', async () => { const t = await boot(site); try { const ed = await t.user('editor'), rd = await t.user('reader'), rp = await t.user('reporter'), v = t.client();
   assert.equal((await rd.post('/api/edit/investigation', { title: 'x' })).status, 403);
   const c = (await ed.post('/api/edit/investigation', { title: '測試', category: '社會', body: '內文', featured: true })).data; assert.equal((await rd.post(`/api/engage/${c.id}/like`)).status, 404);
@@ -10,4 +10,12 @@ test('留言先審後上、按喜歡、訂閱與權限', async () => { const t =
   assert.equal((await v.post('/api/subscribe', { email: 'a@b.test' })).status, 400); const s1 = (await v.post('/api/subscribe', { email: 'a@b.test', consent: true })), s2 = (await v.post('/api/subscribe', { email: 'A@b.test', consent: true })); assert.equal(s1.status, s2.status);
   assert.equal((await v.get('/api/subscribers')).status, 401); assert.equal((await ed.get('/api/subscribers')).data.length, 1); assert.equal((await v.post('/api/unsubscribe', { token: s2.data.path.split('#')[1] })).status, 404); assert.equal((await v.post('/api/unsubscribe', { token: s1.data.path.split('#')[1] })).status, 200);
   assert.equal((await ed.post('/api/edit/data', { title: 'd', unit: '人', source: 's', rows: ['步行'] })).status, 400); assert.equal((await ed.post('/api/edit/data', { title: 'd', unit: '人', source: 's', rows: ['步行,10'] })).status, 201);
+} finally { await t.stop(); } });
+test('收藏、標籤、相關報導；刪除帳號會清掉互動', async () => { const t = await boot(site); try { const ed = await t.user('editor'), rd = await t.user('reader'), v = t.client(); const mk = async (title, category, tags) => { const { id } = (await ed.post('/api/edit/investigation', { title, category, tags, body: '內文' })).data; return id; }; const go = (id) => ed.post(`/api/edit/investigation/${id}/status`, { status: 'published' });
+  const a = await mk('甲', '社會', ['宿舍']), b = await mk('乙', '科技', ['選課']), c = await mk('丙', '社會', ['宿舍']), d = await mk('草稿', '社會', ['宿舍']); for (const x of [a, c, b]) await go(x);
+  assert.deepEqual((await v.get(`/api/content/investigation/${a}/related`)).data.map((x) => x.id), [c, b]); assert.equal((await v.get(`/api/content/investigation/${d}/related`)).status, 404); assert.equal('body' in (await v.get(`/api/content/investigation/${a}/related`)).data[0], false);
+  assert.deepEqual((await v.get('/api/content/investigation?tags=' + encodeURIComponent('選課'))).data.items.map((x) => x.id), [b]);
+  assert.equal((await v.post(`/api/engage/${a}/save`)).status, 401); assert.equal((await rd.post(`/api/engage/${a}/save`)).data.saved, true); assert.equal((await rd.get('/api/saved')).data[0].id, a); assert.equal((await ed.get('/api/saved')).data.length, 0);
+  await ed.post(`/api/edit/investigation/${a}/status`, { status: 'draft' }); assert.equal((await rd.get('/api/saved')).data.length, 0); await go(a);
+  await rd.post(`/api/engage/${a}/comments`, { text: '測試留言' }); assert.equal((await rd.get('/api/me/export')).data.留言[0].內容, '測試留言'); assert.equal((await rd.post('/api/me/delete', { password: PW })).status, 200); assert.equal((await ed.get('/api/edit-comments')).data.length, 0); assert.equal(t.s.ctx.db.prepare('SELECT COUNT(*) n FROM bookmarks').get().n, 0);
 } finally { await t.stop(); } });

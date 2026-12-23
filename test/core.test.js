@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import Database from 'better-sqlite3'; import { backup } from '../server/backup.js';
 import { boot, fakeAI, PW } from './helpers.js';
 const site = { roles: ['admin', 'member'], adminRole: 'admin', registerRoles: ['member'],
   canReadFile: (_c, u, f) => u?.id === f.owner_id,
@@ -51,3 +52,15 @@ test('AI：記錄費用、上限、拒答與截斷', async () => {
     const t2 = await boot(site, { aiClient: fakeAI({ stop_reason: stop, content: [], usage: {} }) }); try { assert.equal((await t2.admin.post('/api/ask')).data.code, code); } finally { await t2.stop(); }
   }
 });
+test('本人刪除帳號要密碼、會清掉個資；唯一管理員不能刪；可下載資料', async () => { const t = await boot(site); try {
+  const m = await t.user('member'); const x = await m.get('/api/me/export'); assert.equal(x.data.帳號.email, 'member@site.test'); assert.match(x.headers.get('content-disposition'), /attachment/); assert.equal(JSON.stringify(x.data).includes('scrypt'), false); assert.equal('pw' in x.data.帳號, false);
+  assert.equal((await t.client().get('/api/me/export')).status, 401); assert.equal((await m.post('/api/me/delete', { password: 'wrong-password' })).data.fields.password, '密碼不正確');
+  assert.equal((await t.admin.post('/api/me/delete', { password: PW })).status, 409);
+  assert.equal((await m.post('/api/me/delete', { password: PW })).status, 200); assert.equal((await m.get('/api/session')).data.user, null); assert.equal((await t.client().post('/api/login', { email: 'member@site.test', password: PW })).status, 401);
+  assert.equal(t.s.ctx.db.prepare("SELECT COUNT(*) n FROM users WHERE email='member@site.test' OR name='member'").get().n, 0);
+} finally { await t.stop(); } });
+test('備份：執行中也能備份，內容完整且不覆蓋舊備份', async () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'site-backup-')); const data = path.join(dir, 'data'), out = path.join(dir, 'out'); const t = await boot(site, { dataDir: data }); try {
+  const m = await t.user('member'); assert.equal((await m.upload('/api/up', 'a.pdf', Buffer.from('%PDF-1.4 x'))).status, 200); const now = new Date(); const dest = await backup(data, out, now);
+  const db = new Database(path.join(dest, 'app.db'), { readonly: true }); assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 2); db.close(); assert.equal(fs.readdirSync(path.join(dest, 'uploads')).length, 1);
+  await assert.rejects(backup(data, out, now), /已經存在/); await assert.rejects(backup(path.join(dir, 'none'), out), /找不到資料庫/);
+} finally { await t.stop(); fs.rmSync(dir, { recursive: true, force: true }); } });

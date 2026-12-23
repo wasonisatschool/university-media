@@ -135,6 +135,16 @@ export function createApp(site, { dataDir = 'data', aiClient, env = process.env,
     db.prepare('UPDATE users SET name=? WHERE id=?').run(b.name, req.user.id); res.json({ ok: true });
   });
 
+  // 刪除帳號：清掉姓名、信箱和密碼。各站在 onDelete 決定要刪哪些個人內容
+  const eraseUser = (id) => { db.prepare("UPDATE users SET name='已刪除的使用者',email=?,status='deleted',pw=? WHERE id=?").run(`deleted-${id}@invalid`, DUMMY, id); db.prepare('DELETE FROM sessions WHERE user_id=?').run(id); db.prepare('DELETE FROM links WHERE user_id=?').run(id); };
+  api.post('/me/delete', need(), limit('delme', 10, 15), async (req, res) => {
+    const b = validate(req.body, { password: { label: '密碼', required: true, max: 200 } }); const { pw } = db.prepare('SELECT pw FROM users WHERE id=?').get(req.user.id);
+    if (!(await checkPassword(b.password, pw))) throw new HttpError(400, '請檢查標示的欄位。', 'VALIDATION', { password: '密碼不正確' });
+    const files = db.transaction(() => { if (req.user.role === site.adminRole && admins() <= 1) throw new HttpError(409, '你是唯一的管理員。請先指定另一位管理員，再刪除帳號。'); const f = site.onDelete?.(ctx, req.user) ?? []; eraseUser(req.user.id); audit(req.user, 'user.selfdelete', req.user.id); return f; })();
+    files.forEach(removeFile); res.clearCookie('sid', { path: '/' }); res.json({ ok: true });
+  });
+  api.get('/me/export', need(), limit('export', 10, 60), (req, res) => { const { id } = req.user; res.attachment('my-data.json').json({ 匯出時間: new Date().toISOString(), 帳號: db.prepare('SELECT email,name,role,created_at FROM users WHERE id=?').get(id), ...(site.cms && { 我寫的內容: db.prepare('SELECT type,title,summary,body,status,created_at,updated_at FROM content WHERE author_id=?').all(id) }), ...site.exportData?.(ctx, req.user) }); });
+
   const admin = need(site.adminRole);
   const passwordLink = (id) => { const t = crypto.randomBytes(24).toString('base64url'); db.prepare('DELETE FROM links WHERE user_id=? OR expires<?').run(id, Date.now()); db.prepare('INSERT INTO links VALUES(?,?,?)').run(sha(t), id, Date.now() + 48 * 36e5); return `/set-password#${t}`; };
   api.post('/set-password', limit('setpw', 10, 15), async (req, res) => {
@@ -145,12 +155,11 @@ export function createApp(site, { dataDir = 'data', aiClient, env = process.env,
     startSession(res, id); audit({ id }, 'user.password'); res.json({ ok: true });
   });
   api.post('/admin/users/:id/link', admin, (req, res) => { if (!db.prepare("SELECT 1 FROM users WHERE id=? AND status='active'").get(req.params.id)) throw new HttpError(404, '找不到啟用中的使用者。'); audit(req.user, 'user.link', req.params.id); res.json({ path: passwordLink(req.params.id) }); });
-  // 刪除帳號：清掉個人資料，保留他建立的內容
+  // 管理員刪除帳號：保留對方建立的內容
   api.delete('/admin/users/:id', admin, (req, res) => {
     const u = db.prepare("SELECT * FROM users WHERE id=? AND status<>'deleted'").get(req.params.id); if (!u) throw new HttpError(404, '找不到使用者。');
     if (u.id === req.user.id) throw new HttpError(409, '不能刪除自己的帳號。');
-    db.prepare("UPDATE users SET name='已刪除的使用者',email=?,status='deleted',pw=? WHERE id=?").run(`deleted-${u.id}@invalid`, DUMMY, u.id);
-    db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); db.prepare('DELETE FROM links WHERE user_id=?').run(u.id); audit(req.user, 'user.delete', u.id); res.json({ ok: true });
+    eraseUser(u.id); audit(req.user, 'user.delete', u.id); res.json({ ok: true });
   });
   api.get('/admin/users', admin, (_q, res) => res.json(db.prepare("SELECT id,email,name,role,status,created_at FROM users WHERE status<>'deleted' ORDER BY id").all()));
   api.post('/admin/users', admin, async (req, res) => {

@@ -22,6 +22,7 @@ const SYSTEM = '你是台灣編輯的寫作助手，使用繁體中文和台灣�
 export function installCms(ctx, cms) {
   const { db, api, ai, need, limit, audit, validate, HttpError, saveFile, rawBody } = ctx;
   const q = (s, ...a) => db.prepare(s).get(...a), all = (s, ...a) => db.prepare(s).all(...a), run = (s, ...a) => db.prepare(s).run(...a);
+  const SET = [...cms.settings, { name: 'privacy', label: '隱私權補充說明', type: 'textarea', rows: 4, max: 4000, hint: '顯示在隱私權頁面，例如負責單位、保存期限和申訴方式' }];
   const writer = need(...cms.writers), publisher = need(...cms.publishers); const isPub = (u) => cms.publishers.includes(u.role);
   const fieldsOf = (t) => { const base = BASE.filter((f) => !cms.types[t].omit?.includes(f.name)); const own = (cms.types[t].fields ?? []).map((f) => f.optionsFrom ? { ...f, options: all('SELECT id,title FROM content WHERE type=? ORDER BY title', f.optionsFrom).map((r) => [String(r.id), r.title]) } : f); return [base[0], ...own, ...base.slice(1)]; };
   const type = (req) => { if (!Object.hasOwn(cms.types, req.params.type)) throw new HttpError(404, '找不到這種內容。'); return req.params.type; };
@@ -32,10 +33,10 @@ export function installCms(ctx, cms) {
   const live = (t, id) => { const r = q(`${SEL} WHERE c.type=? AND c.id=? AND ${LIVE}`, t, id, localNow()); if (!r) throw new HttpError(404, '找不到這篇內容，可能已經下架。'); return r; };
   ctx.cms = { live, pub, out, SEL, LIVE, localNow, q, all, run, csv };
 
-  api.get('/cms', (_r, res) => res.json({ types: Object.fromEntries(Object.entries(cms.types).map(([k, t]) => [k, { label: t.label, registration: Boolean(t.registration), fields: fieldsOf(k) }])), settingsFields: cms.settings, topics: cms.topics ?? [], publishers: cms.publishers }));
+  api.get('/cms', (_r, res) => res.json({ types: Object.fromEntries(Object.entries(cms.types).map(([k, t]) => [k, { label: t.label, registration: Boolean(t.registration), fields: fieldsOf(k) }])), settingsFields: SET, topics: cms.topics ?? [], publishers: cms.publishers }));
   const settings = () => ({ ...cms.settingsDefault, ...JSON.parse(q('SELECT data FROM settings WHERE id=1')?.data ?? '{}') }); ctx.cms.settings = settings;
   api.get('/settings', (_r, res) => res.json(settings()));
-  api.put('/settings', publisher, (req, res) => { const b = validate(req.body, spec(cms.settings)); run('INSERT INTO settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data', JSON.stringify(b)); audit(req.user, 'settings.update'); res.json({ ok: true }); });
+  api.put('/settings', publisher, (req, res) => { const b = validate(req.body, spec(SET)); run('INSERT INTO settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data', JSON.stringify(b)); audit(req.user, 'settings.update'); res.json({ ok: true }); });
 
   api.get('/content/:type', (req, res) => {
     const t = type(req), size = Math.min(50, Math.max(1, Number(req.query.size) || 12)), page = Math.max(1, Math.floor(Number(req.query.page) || 1)); const where = [`c.type=?`, LIVE], args = [t, localNow()];
@@ -48,6 +49,9 @@ export function installCms(ctx, cms) {
   });
   const seen = new Map();
   api.get('/content/:type/:id', (req, res) => { const r = live(type(req), req.params.id); const k = `${req.ip}:${r.id}`, now = Date.now(); if (seen.size > 20000) seen.clear(); if (!(seen.get(k) > now)) { seen.set(k, now + 36e5); run('UPDATE content SET views=views+1 WHERE id=?', r.id); r.views++; } res.json(pub(r)); });
+  // 相關內容：先比對分類、領域和標籤，再依發布時間
+  api.get('/content/:type/:id/related', (req, res) => { const t = type(req), me = out(live(t, req.params.id)); const keys = [...(cms.types[t].filters ?? []), 'tags'], today = localNow().slice(0, 10); const vals = (o) => new Set(keys.flatMap((k) => [o[k] ?? []].flat().map((v) => k + ':' + v))); const mine = vals(me);
+    res.json(all(`${SEL} WHERE c.type=? AND c.id<>? AND ${LIVE} ORDER BY c.publish_at DESC,c.id DESC LIMIT 200`, t, me.id, localNow()).map((r) => ({ r, d: out(r) })).filter(({ d }) => !cms.types[t].registration || d.date >= today).map((x) => ({ ...x, n: [...vals(x.d)].filter((v) => mine.has(v)).length })).sort((a, b) => b.n - a.n).slice(0, 3).map(({ r }) => { const o = pub(r); delete o.body; return o; })); });
   api.get('/search', (req, res) => { const s = String(req.query.q ?? '').trim(); if (!s) return res.json([]); res.json(all(`${SEL} WHERE ${LIVE} AND (c.title LIKE ? ESCAPE '\\' OR c.summary LIKE ? ESCAPE '\\' OR c.body LIKE ? ESCAPE '\\') ORDER BY c.title LIKE ? ESCAPE '\\' DESC,c.publish_at DESC LIMIT 40`, localNow(), ...Array(4).fill(like(s))).map((r) => { const o = pub(r); delete o.body; return o; })); });
 
   // 編輯
