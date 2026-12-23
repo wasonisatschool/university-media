@@ -1,0 +1,13 @@
+import { test } from 'node:test'; import assert from 'node:assert/strict'; import { boot } from './helpers.js'; import site from '../server/site.js';
+test('留言先審後上、按喜歡、訂閱與權限', async () => { const t = await boot(site); try { const ed = await t.user('editor'), rd = await t.user('reader'), rp = await t.user('reporter'), v = t.client();
+  assert.equal((await rd.post('/api/edit/investigation', { title: 'x' })).status, 403);
+  const c = (await ed.post('/api/edit/investigation', { title: '測試', category: '社會', body: '內文', featured: true })).data; assert.equal((await rd.post(`/api/engage/${c.id}/like`)).status, 404);
+  assert.equal((await rp.post(`/api/edit/investigation/${c.id}/status`, { status: 'published' })).status, 404); await ed.post(`/api/edit/investigation/${c.id}/status`, { status: 'published' });
+  assert.equal((await v.post(`/api/engage/${c.id}/like`)).status, 401); assert.deepEqual([(await rd.post(`/api/engage/${c.id}/like`)).data.likes, (await rd.post(`/api/engage/${c.id}/like`)).data.likes], [1, 0]);
+  const m = (await rd.post(`/api/engage/${c.id}/comments`, { text: '<b>測試留言</b>' })).data.comments; assert.equal(m[0].status, 'pending'); assert.equal((await v.get(`/api/engage/${c.id}`)).data.comments.length, 0);
+  assert.equal((await rd.patch(`/api/edit-comments/${m[0].id}`, { status: 'approved' })).status, 403); await ed.patch(`/api/edit-comments/${m[0].id}`, { status: 'approved' }); assert.equal((await v.get(`/api/engage/${c.id}`)).data.comments.length, 1); assert.equal((await rp.del(`/api/comments/${m[0].id}`)).status, 404);
+  assert.equal((await v.get('/api/front')).data.featured.id, c.id);
+  assert.equal((await v.post('/api/subscribe', { email: 'a@b.test' })).status, 400); const s1 = (await v.post('/api/subscribe', { email: 'a@b.test', consent: true })), s2 = (await v.post('/api/subscribe', { email: 'A@b.test', consent: true })); assert.equal(s1.status, s2.status);
+  assert.equal((await v.get('/api/subscribers')).status, 401); assert.equal((await ed.get('/api/subscribers')).data.length, 1); assert.equal((await v.post('/api/unsubscribe', { token: s2.data.path.split('#')[1] })).status, 404); assert.equal((await v.post('/api/unsubscribe', { token: s1.data.path.split('#')[1] })).status, 200);
+  assert.equal((await ed.post('/api/edit/data', { title: 'd', unit: '人', source: 's', rows: ['步行'] })).status, 400); assert.equal((await ed.post('/api/edit/data', { title: 'd', unit: '人', source: 's', rows: ['步行,10'] })).status, 201);
+} finally { await t.stop(); } });

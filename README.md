@@ -1,70 +1,48 @@
-# Getting Started with Create React App
+# 燃楓新聞
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+大學校園媒體的網站與編輯後台。前端 React，後端 Express，資料存在 SQLite。
 
-## Available Scripts
+## 啟動
 
-In the project directory, you can run:
+需要 Node.js 22 以上。
 
-### `npm start`
+```sh
+npm install
+npm run build
+npm run seed          # 選用：匯入標明【範例】的內容
+cp .env.example .env   # 要用 AI 才需要填
+npm start
+```
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+開啟 http://127.0.0.1:4104 。第一次啟動時，終端機會印出設定碼，到 `/setup` 用它建立管理員。網站沒有預設帳號或密碼。範例內容上線前請在後台刪除。
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+開發時分別執行 `npm start` 和 `npm run dev`。測試：`npm test`。
 
-### `npm test`
+## 功能
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+| 角色 | 可以做的事 |
+|---|---|
+| 訪客 | 深度報導、快訊、專題報告、數據圖表、最多人看、搜尋、深色模式、訂閱與取消、提供線索 |
+| 讀者 | 按喜歡、留言（審核後公開）、刪除自己的留言 |
+| 記者 | 寫稿、列出消息來源、送審 |
+| 編輯 | 審稿發布、草稿、送審、排程、版本還原、圖片上傳、預覽、審核留言、訂閱名單與 CSV、來信、網站設定 |
+| 管理員 | 編輯的全部功能，加上使用者與操作紀錄 |
 
-### `npm run build`
+## AI
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+使用 Claude API。設定 `ANTHROPIC_API_KEY`，或用 `ant auth login` 登入後設定 `AI_USE_ANT_PROFILE=1`（ant CLI：https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart）。
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+- 後台寫作輔助：寫摘要、想標題、校對、改寫易讀版、列出待查證事項。只把標題和內文送出，結果不會自動存檔或發布。
+- `AI_MONTHLY_BUDGET_USD` 是每月費用上限，超過就停止呼叫。
+- 沒有設定時，AI 功能會直接說明無法使用，不會顯示假內容。
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+## 上線前要做的事
 
-### `npm run eject`
+- 放在 HTTPS 反向代理後面，設定 `NODE_ENV=production`、`HOST` 和 `TRUST_PROXY=1`。
+- 定期備份 `data/`（資料庫和上傳檔案）。
+- 補上隱私權政策。
+- 目前沒有寄信功能。忘記密碼時，由管理員在「使用者」產生一次性密碼連結。
+- 訂閱者信箱沒有經過驗證，網站也不會寄電子報。請匯出名單，用寄信服務發送，並附上取消方式。
+- 「最多人看」依累計瀏覽次數排序。
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
-
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+`legacy-cra/` 是舊的原型，只供對照。
