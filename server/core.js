@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS ai_usage(id INTEGER PRIMARY KEY, month TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL, scope TEXT NOT NULL, scope_id INTEGER, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));`;
 
 // site: { schema, roles, adminRole, registerRoles, routes(ctx), canReadFile(ctx,user,file) }
-export function createApp(site, { dataDir = 'data', aiClient, env = process.env, distDir = 'dist' } = {}) {
+export function createApp(site, { dataDir = 'data', aiClient, env = process.env, distDir = 'dist', memo = () => new Map(), files } = {}) {
   const memory = dataDir === ':memory:';
   const uploadDir = memory ? fs.mkdtempSync(path.join(process.env.TEMP ?? '/tmp', 'site-')) : path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadDir, { recursive: true });
@@ -75,12 +75,13 @@ export function createApp(site, { dataDir = 'data', aiClient, env = process.env,
     if (roles.length && !roles.includes(req.user.role)) return next(new HttpError(403, '你沒有這項權限。', 'FORBIDDEN'));
     next();
   };
-  const hits = new Map();
+  const hits = memo(db, 'hits');
   const limit = (name, max, minutes) => (req, _res, next) => {
     const now = Date.now(), k = `${name}:${req.ip}`; let h = hits.get(k);
     if (hits.size > 10000) for (const [kk, vv] of hits) if (vv.until < now) hits.delete(kk);
-    if (!h || h.until < now) hits.set(k, h = { n: 0, until: now + minutes * 60000 });
-    next(++h.n > max ? new HttpError(429, '操作太頻繁，請稍後再試。', 'RATE') : undefined);
+    if (!h || h.until < now) h = { n: 0, until: now + minutes * 60000 };
+    h.n++; if (h.n <= max + 1) hits.set(k, h);
+    next(h.n > max ? new HttpError(429, '操作太頻繁，請稍後再試。', 'RATE') : undefined);
   };
   const startSession = (res, id) => {
     const t = crypto.randomBytes(32).toString('base64url');
@@ -96,7 +97,7 @@ export function createApp(site, { dataDir = 'data', aiClient, env = process.env,
   };
   const admins = () => db.prepare("SELECT COUNT(*) n FROM users WHERE role=? AND status='active'").get(site.adminRole).n;
   // 第一位管理員：主控台印出一次性設定碼，不使用預設密碼
-  let setupCode = admins() ? null : crypto.randomBytes(12).toString('base64url');
+  let setupCode = admins() ? null : env.SETUP_CODE || crypto.randomBytes(12).toString('base64url');
 
   const api = express.Router();
   api.get('/session', (req, res) => res.json({ user: req.user, needsSetup: Boolean(setupCode), registerRoles: site.registerRoles ?? [], ai: { configured: ai.status().configured } }));
@@ -186,14 +187,14 @@ export function createApp(site, { dataDir = 'data', aiClient, env = process.env,
     if (!type || (images && !type[0].startsWith('image/'))) throw new HttpError(400, images ? '只接受 PNG、JPG、WebP 圖片。' : '只接受 PDF、DOCX、TXT 和圖片。', 'FILE_TYPE');
     if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, '檔案是空的。', 'FILE_EMPTY');
     if (!type[1](buf)) throw new HttpError(400, '檔案內容與副檔名不符。', 'FILE_TYPE');
-    const id = crypto.randomUUID(); fs.writeFileSync(filePath(id), buf);
+    const id = crypto.randomUUID(); fs.writeFileSync(filePath(id), buf); files?.added.push(id);
     db.prepare('INSERT INTO files(id,owner_id,scope,scope_id,name,mime,size) VALUES(?,?,?,?,?,?,?)').run(id, req.user?.id ?? null, scope, scopeId, name, type[0], buf.length);
     return { id, name, mime: type[0], size: buf.length, url: `/api/files/${id}` };
   };
   const readFile = (id) => fs.readFileSync(filePath(id));
-  const removeFile = (id) => { db.prepare('DELETE FROM files WHERE id=?').run(id); fs.rmSync(filePath(id), { force: true }); };
-  const rawBody = express.raw({ type: () => true, limit: '15mb' });
-  const ctx = { db, ai, api, need, limit, audit, validate, HttpError, saveFile, readFile, removeFile, rawBody, env, uploadDir };
+  const removeFile = (id) => { db.prepare('DELETE FROM files WHERE id=?').run(id); fs.rmSync(filePath(id), { force: true }); files?.removed.push(id); };
+  const rawBody = express.raw({ type: () => true, limit: env.MAX_UPLOAD ?? '15mb' });
+  const ctx = { db, ai, api, need, limit, audit, validate, HttpError, saveFile, readFile, removeFile, rawBody, env, uploadDir, memo: (name) => memo(db, name) };
   api.get('/files/:id', (req, res) => {
     const f = db.prepare('SELECT * FROM files WHERE id=?').get(req.params.id);
     // 無權限與不存在回同樣結果，不洩漏檔案是否存在

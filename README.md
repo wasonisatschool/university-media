@@ -36,6 +36,20 @@ npm start
 - `AI_MONTHLY_BUDGET_USD` 是每月費用上限，超過就停止呼叫。
 - 沒有設定時，AI 功能會直接說明無法使用，不會顯示假內容。
 
+## 部署到 Netlify
+
+正式網址：https://ranfeng-news.netlify.app
+
+```sh
+node server/deploy-netlify.mjs <網站 ID> --prod
+```
+
+- 資料庫和上傳檔案存在 Netlify Blobs 的 `site`。`server/netlify.js` 會在每次寫入後存檔，並比對版本，避免同時寫入時互相覆蓋。適合小流量；常態有多人同時寫入時，請改用一般資料庫。
+- 必要的環境變數是 `SETUP_CODE`（建立第一位管理員用，至少 16 個字）。要用 AI 再加 `ANTHROPIC_API_KEY` 和 `AI_MONTHLY_BUDGET_USD`。單次 AI 呼叫超過 50 秒會失敗。
+- 每個上傳檔案最多 4 MB。
+- 每天台灣時間 3:40 備份資料庫，保留 14 份。上傳的檔案不在備份裡。
+- 還原：`netlify blobs:get site backups/日期 --output old.txt`，再執行 `netlify blobs:set site app.db --input old.txt --force`。
+
 ## 上線前要做的事
 
 - 放在 HTTPS 反向代理後面，設定 `NODE_ENV=production`、`HOST` 和 `TRUST_PROXY=1`。

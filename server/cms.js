@@ -47,7 +47,7 @@ export function installCms(ctx, cms) {
     const w = where.join(' AND '); const total = q(`SELECT COUNT(*) n FROM content c WHERE ${w}`, ...args).n;
     res.json({ items: all(`${SEL} WHERE ${w} ORDER BY ${order} LIMIT ? OFFSET ?`, ...args, size, (page - 1) * size).map((r) => { const o = pub(r); delete o.body; return o; }), total, page, pages: Math.max(1, Math.ceil(total / size)) });
   });
-  const seen = new Map();
+  const seen = ctx.memo('seen');
   api.get('/content/:type/:id', (req, res) => { const r = live(type(req), req.params.id); const k = `${req.ip}:${r.id}`, now = Date.now(); if (seen.size > 20000) seen.clear(); if (!(seen.get(k) > now)) { seen.set(k, now + 36e5); run('UPDATE content SET views=views+1 WHERE id=?', r.id); r.views++; } res.json(pub(r)); });
   // 相關內容：先比對分類、領域和標籤，再依發布時間
   api.get('/content/:type/:id/related', (req, res) => { const t = type(req), me = out(live(t, req.params.id)); const keys = [...(cms.types[t].filters ?? []), 'tags'], today = localNow().slice(0, 10); const vals = (o) => new Set(keys.flatMap((k) => [o[k] ?? []].flat().map((v) => k + ':' + v))); const mine = vals(me);
